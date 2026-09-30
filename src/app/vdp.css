@@ -1570,6 +1570,161 @@
   max-height: calc(42px + (15 * 37px));
 }
 
+/* All Dealers: Type / Make / Model inventory mix */
+.vdp-mix-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border: 1px solid var(--vdp-border);
+  border-radius: 10px;
+  background: #f8fafc;
+}
+.vdp-mix-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 1200px) {
+  .vdp-mix-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.vdp-mix-table {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--vdp-border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.vdp-mix-table__title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+  color: var(--vdp-muted);
+  border-bottom: 1px solid var(--vdp-border);
+  background: #fff;
+}
+.vdp-mix-table__count {
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+}
+/* Fixed body height keeps each Total row at the same vertical position. */
+.vdp-mix-table__body {
+  height: calc(42px + (10 * 37px));
+  overflow: auto;
+}
+.vdp-mix-table__grid {
+  width: 100%;
+  table-layout: fixed;
+}
+.vdp-mix-col-name {
+  width: 43%;
+}
+.vdp-mix-col-num {
+  width: 19%;
+}
+.vdp-mix-table__grid td,
+.vdp-mix-table__grid th {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vdp-mix-table .vdp-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: #fff;
+  box-shadow: 0 1px 0 var(--vdp-border);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.vdp-mix-table .vdp-table tbody td {
+  position: relative;
+  z-index: 0;
+}
+.vdp-mix-table__foot {
+  border-top: 2px solid var(--vdp-border);
+}
+.vdp-mix-table__foot td {
+  background: #f1f5f9;
+  font-weight: 700;
+}
+.vdp-mix-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vdp-mix-sub {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--vdp-muted);
+}
+.vdp-mix-table__empty {
+  padding: 16px 12px;
+  font-size: 13px;
+  color: var(--vdp-muted);
+  text-align: center;
+}
+.vdp-mix-download {
+  position: relative;
+}
+.vdp-mix-download__menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  min-width: 260px;
+  padding: 6px;
+  background: #fff;
+  border: 1px solid var(--vdp-border);
+  border-radius: 10px;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
+}
+.vdp-mix-download__menu button {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--vdp-ink);
+}
+.vdp-mix-download__menu button:hover,
+.vdp-mix-download__menu button:focus-visible {
+  background: #f1f5f9;
+  outline: none;
+}
+.vdp-mix-download__menu button span {
+  font-size: 11.5px;
+  color: var(--vdp-muted);
+}
+.vdp-mix-error {
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 13px;
+}
+
 /* Inventory Detail: freeze VIN → Age while VDP + channels scroll */
 .vdp-inv-detail {
   table-layout: fixed;

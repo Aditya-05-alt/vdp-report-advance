@@ -13,6 +13,7 @@ import { fetchAllDealersConditionTotals } from '@/lib/api/allDealerConditionTota
 import { colorForChannel } from '@/lib/ga4/channelDisplay';
 import { pctChange } from '@/lib/overview/comparePeriod';
 import { fmt, pct, momClass, safeDiv } from '@/lib/vdp/aggregates';
+import InventoryMixTables from './InventoryMixTables';
 import VdpChart from './VdpChart';
 import { VdpLoadingCard } from './VdpLoadingBanner';
 import { useVdpDateRange } from './VdpDateRangeContext';
@@ -879,6 +880,18 @@ export default function PortfolioView() {
     return new Set(selectedDealerIds);
   }, [selectedDealerIds]);
 
+  const inventoryMixClientIds = useMemo(() => {
+    if (selectedDealerIds.length) return [...selectedDealerIds].sort();
+    if (!portfolioDealers?.length) return null;
+    return [
+      ...new Set(
+        (portfolioDealers || [])
+          .map((d) => String(d.ga4CustomerId || '').trim())
+          .filter(Boolean)
+      ),
+    ].sort();
+  }, [selectedDealerIds, portfolioDealers]);
+
   // Drop selections that disappeared after data reload / channel filter
   useEffect(() => {
     if (!selectedDealerIds.length || !dealerFilterOptions.length) return;
@@ -1451,10 +1464,17 @@ export default function PortfolioView() {
     router.push('/dashboard/overview');
   };
 
-  const onSort = (k) => {
+  const onSort = (k, dir) => {
     setSort((prev) => ({
       k,
-      dir: prev.k === k ? -prev.dir : k === 'name' ? 1 : -1,
+      dir:
+        dir === 1 || dir === -1
+          ? dir
+          : prev.k === k
+            ? -prev.dir
+            : k === 'name'
+              ? 1
+              : -1,
     }));
   };
 
@@ -2161,10 +2181,16 @@ export default function PortfolioView() {
                               ['rate', 'VDP Rate'],
                             ]
                     ).map(([k, label]) => (
-                      <th
+                      <SortableTh
                         key={k}
-                        className={`${['pv1', 'pv0', 'pvmom', 'vdp1', 'vdp0', 'vdpmom', 'rate'].includes(k) ? 'right' : ''} ${sort.k === k ? 'sorted' : ''}`}
-                        onClick={() => onSort(k)}
+                        className={
+                          ['pv1', 'pv0', 'pvmom', 'vdp1', 'vdp0', 'vdpmom', 'rate'].includes(k)
+                            ? 'right'
+                            : ''
+                        }
+                        sortKey={k}
+                        channelSort={sort}
+                        onChannelSort={onSort}
                       >
                         <span className="vdp-th-label">
                           {label}
@@ -2188,7 +2214,7 @@ export default function PortfolioView() {
                             </span>
                           ) : null}
                         </span>
-                      </th>
+                      </SortableTh>
                     ))}
                   </tr>
                 </thead>
@@ -2249,6 +2275,13 @@ export default function PortfolioView() {
           </>
         )}
       </Card>
+
+      <InventoryMixTables
+        from={curFrom}
+        to={curTo}
+        clientIds={inventoryMixClientIds}
+        periodLabel={curLabel}
+      />
     </div>
   );
 }

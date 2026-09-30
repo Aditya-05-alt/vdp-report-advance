@@ -11,12 +11,12 @@ function fmtInt(n) {
 }
 
 function ratioValue(ratio, units) {
-  return units > 0 ? Math.round((Number(ratio) || 0) * 10) / 10 : null;
+  return units > 0 ? Math.round(Number(ratio) || 0) : null;
 }
 
 function fmtRatio(ratio, units) {
   const v = ratioValue(ratio, units);
-  return v == null ? '—' : v.toFixed(1);
+  return v == null ? '—' : fmtInt(v);
 }
 
 function sectionColumns(section) {
@@ -99,7 +99,7 @@ export async function downloadInventoryMixXlsx(sections, meta) {
       } else {
         col.width = 14;
         col.alignment = { horizontal: 'right' };
-        col.numFmt = i === cols.length - 1 ? '0.0' : '#,##0';
+        col.numFmt = '#,##0';
       }
     });
   }

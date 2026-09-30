@@ -33,7 +33,7 @@ function vdpPerUnit(vdp, units) {
 }
 
 function fmtRatio(ratio, units) {
-  return units > 0 ? ratio.toFixed(1) : '—';
+  return units > 0 ? fmt(Math.round(ratio)) : '—';
 }
 
 function uniqueSorted(rows, key) {

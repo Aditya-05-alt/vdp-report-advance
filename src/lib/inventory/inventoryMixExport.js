@@ -63,11 +63,13 @@ export async function downloadInventoryMixXlsx(sections, meta) {
   const workbook = new ExcelJS.Workbook();
   workbook.created = new Date();
 
+  const lead = ['Dealer', 'Condition'];
+
   for (const section of sections) {
     const sheet = workbook.addWorksheet(section.label, {
       views: [{ state: 'frozen', ySplit: 4 }],
     });
-    const cols = sectionColumns(section);
+    const cols = [...lead, ...sectionColumns(section)];
     const nameCols = cols.length - 3;
 
     sheet.addRow([`Inventory Mix — By ${section.label}`]).font = { bold: true, size: 13 };
@@ -77,15 +79,21 @@ export async function downloadInventoryMixXlsx(sections, meta) {
     sheet.addRow([filterLines(meta)]).font = { color: { argb: 'FF64748B' }, italic: true };
 
     const header = sheet.addRow(cols);
+    sheet.autoFilter = {
+      from: { row: header.number, column: 1 },
+      to: { row: header.number, column: cols.length },
+    };
     header.eachCell((cell) => {
       cell.font = { bold: true, color: { argb: 'FFFFFFFF' } };
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
       cell.alignment = { vertical: 'middle' };
     });
 
-    for (const r of section.rows) sheet.addRow(rowCells(section, r));
+    for (const r of section.rows) {
+      sheet.addRow([r.dealer || '', r.condition || '', ...rowCells(section, r)]);
+    }
 
-    const total = sheet.addRow(totalCells(section));
+    const total = sheet.addRow(['', '', ...totalCells(section)]);
     total.eachCell((cell) => {
       cell.font = { bold: true };
       cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF1F5F9' } };
@@ -94,7 +102,11 @@ export async function downloadInventoryMixXlsx(sections, meta) {
 
     cols.forEach((_, i) => {
       const col = sheet.getColumn(i + 1);
-      if (i < nameCols) {
+      if (i === 0) {
+        col.width = 34;
+      } else if (i === 1) {
+        col.width = 12;
+      } else if (i < nameCols) {
         col.width = i === nameCols - 1 ? 38 : 24;
       } else {
         col.width = 14;

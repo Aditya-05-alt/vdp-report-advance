@@ -892,6 +892,15 @@ export default function PortfolioView() {
     ].sort();
   }, [selectedDealerIds, portfolioDealers]);
 
+  const dealerNamesById = useMemo(() => {
+    const map = {};
+    for (const d of portfolioDealers || []) {
+      const id = String(d.ga4CustomerId || '').trim();
+      if (id && d.name) map[id] = d.name;
+    }
+    return map;
+  }, [portfolioDealers]);
+
   // Drop selections that disappeared after data reload / channel filter
   useEffect(() => {
     if (!selectedDealerIds.length || !dealerFilterOptions.length) return;
@@ -2280,6 +2289,7 @@ export default function PortfolioView() {
         from={curFrom}
         to={curTo}
         clientIds={inventoryMixClientIds}
+        dealerNamesById={dealerNamesById}
         periodLabel={curLabel}
       />
     </div>

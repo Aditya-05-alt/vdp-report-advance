@@ -4,7 +4,7 @@
  */
 
 /**
- * @returns {Promise<Array<{ make: string, model: string, type: string, condition: string, units: number, vdp: number }>>}
+ * @returns {Promise<Array<{ clientId: string, make: string, model: string, type: string, condition: string, units: number, vdp: number }>>}
  */
 export async function fetchAllDealersInventoryMix({ from, to, clientIds = [], signal }) {
   if (typeof window === 'undefined') return [];
@@ -23,6 +23,7 @@ export async function fetchAllDealersInventoryMix({ from, to, clientIds = [], si
   }
 
   return (json.data || []).map((row) => ({
+    clientId: String(row.client_id || '').trim(),
     make: String(row.make || 'Unknown'),
     model: String(row.model || 'Unknown'),
     type: String(row.type || 'Unknown'),

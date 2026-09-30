@@ -3,8 +3,10 @@
 -- VDP   = smart_vdp_vehicle_daily_advance (daily cache of smart_final_data VDP
 --         views), matched per vehicle (VIN, else stock #). Vehicles no longer in
 --         stock keep their views under the attributes recorded in final data.
--- Returns one row per make × model × type × condition; the UI groups further.
+-- Returns one row per dealer × make × model × type × condition; the UI groups
+-- further (on-screen tables sum across dealers; the workbook keeps them split).
 
+DROP FUNCTION IF EXISTS public.get_all_dealers_inventory_mix_json_advance(date, date, text[]);
 DROP FUNCTION IF EXISTS public.get_all_dealers_inventory_mix_advance(date, date, text[]);
 
 CREATE OR REPLACE FUNCTION public.get_all_dealers_inventory_mix_advance(
@@ -13,6 +15,7 @@ CREATE OR REPLACE FUNCTION public.get_all_dealers_inventory_mix_advance(
   p_client_ids text[] DEFAULT NULL
 )
 RETURNS TABLE (
+  client_id  text,
   make       text,
   model      text,
   type       text,
@@ -105,6 +108,7 @@ BEGIN
   ),
   combined AS (
     SELECT
+      COALESCE(i.cid, v.cid)                    AS c_cid,
       COALESCE(i.i_make, v.f_make, 'Unknown')   AS c_make,
       COALESCE(i.i_model, v.f_model, 'Unknown') AS c_model,
       COALESCE(i.i_type, v.f_type, 'Unknown')   AS c_type,
@@ -118,6 +122,7 @@ BEGIN
   ),
   normalized AS (
     SELECT
+      c_cid,
       lower(c_make)  AS k_make,
       lower(c_model) AS k_model,
       lower(c_type)  AS k_type,
@@ -133,6 +138,7 @@ BEGIN
     FROM combined
   )
   SELECT
+    n.c_cid                                  AS client_id,
     mode() WITHIN GROUP (ORDER BY n.c_make)  AS make,
     mode() WITHIN GROUP (ORDER BY n.c_model) AS model,
     mode() WITHIN GROUP (ORDER BY n.c_type)  AS type,
@@ -140,7 +146,7 @@ BEGIN
     SUM(n.c_unit)::bigint            AS units,
     SUM(n.c_views)::bigint           AS vdp
   FROM normalized n
-  GROUP BY n.k_make, n.k_model, n.k_type, n.c_condition
+  GROUP BY n.c_cid, n.k_make, n.k_model, n.k_type, n.c_condition
   HAVING SUM(n.c_unit) > 0 OR SUM(n.c_views) > 0
   ORDER BY SUM(n.c_views) DESC;
 END;

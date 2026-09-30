@@ -60,6 +60,40 @@ function groupRows(rows, table) {
   return [...map.values()].map((g) => ({ ...g, ratio: vdpPerUnit(g.vdp, g.units) }));
 }
 
+const CONDITION_ORDER = { New: 0, Used: 1, Unknown: 2 };
+
+/** Workbook rows: one per dealer × condition × make/model/type. */
+function groupRowsByDealer(rows, table, dealerNamesById, sort) {
+  const map = new Map();
+  for (const r of rows) {
+    const id = `${r.clientId}\u0000${r.condition}\u0000${table.groupKey(r)}`;
+    const hit = map.get(id) || {
+      id,
+      dealer: dealerNamesById?.[r.clientId] || r.clientId || 'Unknown dealer',
+      condition: r.condition || 'Unknown',
+      name: r[table.key] || 'Unknown',
+      sub: table.sub ? table.sub(r) : null,
+      units: 0,
+      vdp: 0,
+    };
+    hit.units += Number(r.units) || 0;
+    hit.vdp += Number(r.vdp) || 0;
+    map.set(id, hit);
+  }
+  const grouped = [...map.values()].map((g) => ({
+    ...g,
+    ratio: vdpPerUnit(g.vdp, g.units),
+  }));
+  const byMetric = sortGroups(grouped, sort);
+  const rank = new Map(byMetric.map((g, i) => [g.id, i]));
+  return byMetric.sort(
+    (a, b) =>
+      a.dealer.localeCompare(b.dealer) ||
+      (CONDITION_ORDER[a.condition] ?? 9) - (CONDITION_ORDER[b.condition] ?? 9) ||
+      rank.get(a.id) - rank.get(b.id)
+  );
+}
+
 function sortGroups(groups, sort) {
   const { k, dir } = sort;
   return [...groups].sort((a, b) => {
@@ -117,7 +151,7 @@ function DownloadMenu({ disabled, busy, onPick }) {
         <div className="vdp-mix-download__menu" role="menu">
           <button type="button" role="menuitem" onClick={() => pick('xlsx')}>
             <strong>Workbook (.xlsx)</strong>
-            <span>Make, Model and Type as separate tabs</span>
+            <span>Make, Model and Type tabs · split by dealer and condition</span>
           </button>
           <button type="button" role="menuitem" onClick={() => pick('pdf')}>
             <strong>PDF</strong>
@@ -242,7 +276,13 @@ function MixTable({ label, rows: sorted, totals, loading, sort, onSort }) {
   );
 }
 
-export default function InventoryMixTables({ from, to, clientIds, periodLabel }) {
+export default function InventoryMixTables({
+  from,
+  to,
+  clientIds,
+  dealerNamesById,
+  periodLabel,
+}) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -388,8 +428,17 @@ export default function InventoryMixTables({ from, to, clientIds, periodLabel })
     setExporting(kind);
     setExportError(null);
     try {
-      if (kind === 'pdf') await downloadInventoryMixPdf(sections, meta);
-      else await downloadInventoryMixXlsx(sections, meta);
+      if (kind === 'pdf') {
+        await downloadInventoryMixPdf(sections, meta);
+      } else {
+        const workbookSections = TABLES.map((t) => ({
+          key: t.key,
+          label: t.label,
+          rows: groupRowsByDealer(filtered, t, dealerNamesById, sorts[t.key]),
+          totals,
+        }));
+        await downloadInventoryMixXlsx(workbookSections, meta);
+      }
     } catch (err) {
       setExportError(err?.message || 'Download failed.');
     } finally {

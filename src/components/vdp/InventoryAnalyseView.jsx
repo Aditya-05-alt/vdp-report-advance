@@ -1,368 +1,854 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useClient } from '@/components/dashboard/ClientContext';
+import { useDropdown } from '@/components/dashboard/useDropdown';
 import {
-  downloadInventoryCsv,
-  buildInventoryDownloadFilename,
-} from '@/lib/inventory/inventoryDownload';
-import { VdpLoadingCard } from '@/components/vdp/VdpLoadingBanner';
-import { useSoftLoadPercent } from '@/components/vdp/useSoftLoadPercent';
+  ALL_DEALER_ID,
+  isAllDealerClient,
+} from '@/lib/dashboard/allDealers';
+import {
+  formatInventoryUnits,
+  formatInventoryValue,
+} from '@/lib/inventory/formatInventory';
+import { downloadInventoryListCsv } from '@/lib/inventory/inventoryListCsv';
+import { groupInventoryListRows } from '@/lib/inventory/inventoryListDisplay';
+import { inventoryReportSourceLabel } from '@/lib/inventory/inventoryPipeline';
+import {
+  DEFAULT_INVENTORY_MULTI_FILTERS,
+  INVENTORY_MULTI_CONDITION_OPTIONS,
+  inventoryFiltersActive,
+  mergeInventoryFilterOptions,
+  normalizeInventoryMultiFilters,
+} from '@/lib/inventory/inventoryReportFilters';
+import {
+  defaultInventoryReportDate,
+  formatInventoryDateLabel,
+  normalizeInventoryReportDate,
+  writeStoredInventoryReportDate,
+} from '@/lib/inventory/inventoryReportPrefs';
+import { fetchInventoryAnalyseReport } from '@/lib/api/inventoryAnalyseApi';
+import { rowsToInventoryDonutData } from '@/lib/inventory/inventoryDonutData';
 
-const SCOPE_OPTS = [
-  {
-    id: 'all',
-    label: 'All Dealers',
-    blurb: 'Every dealer in your account.',
-  },
-  {
-    id: 'multi',
-    label: 'Multiple Dealers',
-    blurb: 'Pick several dealers to combine.',
-  },
-  {
-    id: 'single',
-    label: 'Single Dealer',
-    blurb: 'One dealer only.',
-  },
+const FILTER_FIELDS = [
+  { id: 'make', label: 'Manufacturer', optionKey: 'makes' },
+  { id: 'model', label: 'Brand / Model', optionKey: 'models' },
+  { id: 'location', label: 'Location', optionKey: 'locations' },
+  { id: 'year', label: 'Year', optionKey: 'years' },
+  { id: 'condition', label: 'Condition', optionKey: 'conditions' },
+  { id: 'type', label: 'Type', optionKey: 'types' },
 ];
 
-export default function InventoryAnalyseView() {
-  const { dealers, client, loading: dealersLoading } = useClient();
-  const [scope, setScope] = useState('all');
-  const [clientId, setClientId] = useState('');
-  const [multiIds, setMultiIds] = useState([]);
-  const [multiOpen, setMultiOpen] = useState(false);
-  const multiDropRef = useRef(null);
-  const [invSource, setInvSource] = useState('both');
-  const [downloading, setDownloading] = useState(false);
-  const [error, setError] = useState(null);
-  const [status, setStatus] = useState(null);
+function DealerSearchSelect({
+  label = 'Dealer',
+  dealers = [],
+  value = '',
+  onChange,
+  disabled = false,
+  placeholder = 'Select a Dealer',
+  loading = false,
+}) {
+  const { open, toggle, close, ref } = useDropdown();
+  const [search, setSearch] = useState('');
 
-  const dealerOptions = useMemo(
-    () =>
-      (dealers || [])
-        .map((d) => ({
-          id: String(d.ga4CustomerId || '').trim(),
-          name: d.name || d.customerName || 'Unnamed',
-        }))
-        .filter((d) => d.id),
-    [dealers]
-  );
+  const selectedLabel = useMemo(() => {
+    if (!value) return '';
+    if (value === ALL_DEALER_ID) return 'All Dealers';
+    return dealers.find((d) => d.id === value)?.name || '';
+  }, [dealers, value]);
 
-  useEffect(() => {
-    if (clientId) return;
-    const fromClient = String(client?.ga4CustomerId || '').trim();
-    if (fromClient) {
-      setClientId(fromClient);
-      return;
-    }
-    if (dealerOptions[0]?.id) setClientId(dealerOptions[0].id);
-  }, [clientId, client, dealerOptions]);
-
-  useEffect(() => {
-    if (multiIds.length || !dealerOptions.length) return;
-    const fromClient = String(client?.ga4CustomerId || '').trim();
-    const starter = fromClient || dealerOptions[0]?.id;
-    if (starter) setMultiIds([starter]);
-  }, [multiIds.length, dealerOptions, client]);
-
-  useEffect(() => {
-    if (scope !== 'multi') setMultiOpen(false);
-  }, [scope]);
-
-  useEffect(() => {
-    if (!multiOpen) return undefined;
-    const onPointer = (e) => {
-      if (multiDropRef.current?.contains(e.target)) return;
-      setMultiOpen(false);
-    };
-    const onKey = (e) => {
-      if (e.key === 'Escape') setMultiOpen(false);
-    };
-    document.addEventListener('mousedown', onPointer);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onPointer);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [multiOpen]);
-
-  const selectedIds = useMemo(() => {
-    if (scope === 'all') return dealerOptions.map((d) => d.id);
-    if (scope === 'multi') return multiIds.filter(Boolean);
-    return clientId ? [clientId] : [];
-  }, [scope, dealerOptions, multiIds, clientId]);
-
-  const scopeLabel = useMemo(() => {
-    if (scope === 'all') return `All dealers (${dealerOptions.length})`;
-    if (scope === 'multi') {
-      return `${multiIds.length} dealer${multiIds.length === 1 ? '' : 's'} selected`;
-    }
-    return (
-      dealerOptions.find((d) => d.id === clientId)?.name || 'One dealer'
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return dealers;
+    return dealers.filter(
+      (d) =>
+        String(d.name || '').toLowerCase().includes(q)
+        || String(d.id || '').toLowerCase().includes(q),
     );
-  }, [scope, dealerOptions, multiIds, clientId]);
+  }, [dealers, search]);
 
-  const multiTriggerLabel = useMemo(() => {
-    if (!multiIds.length) return 'Select dealers…';
-    if (multiIds.length === 1) {
-      return dealerOptions.find((d) => d.id === multiIds[0])?.name || '1 dealer';
-    }
-    if (multiIds.length === dealerOptions.length && dealerOptions.length > 0) {
-      return `All dealers (${multiIds.length})`;
-    }
-    return `${multiIds.length} dealers selected`;
-  }, [multiIds, dealerOptions]);
+  const showAllDealers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return 'all dealers'.includes(q);
+  }, [search]);
 
-  const toggleMultiId = (id) => {
-    setMultiIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
-    );
+  useEffect(() => {
+    if (!open) setSearch('');
+  }, [open]);
+
+  const pick = (id) => {
+    onChange(id);
+    close();
   };
-
-  const onDownload = async () => {
-    if (downloading) return;
-    if (scope !== 'all' && !selectedIds.length) {
-      setError('Select at least one dealer.');
-      return;
-    }
-    setDownloading(true);
-    setError(null);
-    setStatus(null);
-    try {
-      const result = await downloadInventoryCsv({
-        allDealers: scope === 'all',
-        clientIds: selectedIds,
-        source: invSource,
-        filename: buildInventoryDownloadFilename({
-          scopeLabel:
-            scope === 'all'
-              ? 'all-dealers-inventory'
-              : scope === 'multi'
-                ? `multi-${selectedIds.length}-dealers`
-                : dealerOptions.find((d) => d.id === clientId)?.name ||
-                  'single-dealer',
-          source: invSource,
-        }),
-      });
-      if (!result.ok) {
-        setError(result.error || 'Inventory download failed.');
-        return;
-      }
-      const srcLabel =
-        invSource === 'both'
-          ? 'Hoot + Scrap'
-          : invSource === 'hoot'
-            ? 'Hoot only'
-            : 'Scrap only';
-      setStatus(
-        `Downloaded ${result.filename} · ${scopeLabel} · daily ${
-          result.asOf ? `as of ${result.asOf}` : 'snapshot'
-        } · ${srcLabel}${
-          result.rowCount != null
-            ? ` · ${result.rowCount.toLocaleString()} rows`
-            : ''
-        }`
-      );
-    } catch (err) {
-      setError(err?.message || 'Inventory download failed.');
-    } finally {
-      setDownloading(false);
-    }
-  };
-
-  const softPercent = useSoftLoadPercent(downloading);
-  const scopeMeta = SCOPE_OPTS.find((s) => s.id === scope) || SCOPE_OPTS[0];
 
   return (
-    <div className={`vdp-view${downloading ? ' vdp-view--card-loading' : ''}`}>
-      <VdpLoadingCard
-        active={downloading}
-        percent={softPercent}
-        label="Preparing inventory download…"
-      />
+    <div
+      className={`ia-field ia-dealer${open ? ' is-open' : ''}${value ? ' is-active' : ''}`}
+      ref={ref}
+    >
+      <span className="ia-field__label">{label}</span>
+      <button
+        type="button"
+        className={`ia-multi__trigger ia-dealer__trigger${value ? ' is-selected' : ''}`}
+        onClick={toggle}
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+      >
+        <span className={`ia-multi__trigger-text${!value ? ' is-placeholder' : ''}`}>
+          {loading ? 'Loading dealers…' : selectedLabel || placeholder}
+        </span>
+        <span className="ia-multi__caret" aria-hidden>
+          {open ? '▴' : '▾'}
+        </span>
+      </button>
 
-      <div className="inv-analyse">
-        <header className="inv-analyse__hero vdp-card">
-          <div className="inv-analyse__col">
-            <h2 className="inv-analyse__title">Inventory Analysis</h2>
-            <p className="inv-analyse__sub">
-              Download the latest daily Hoot and Scrap inventory for the selected
-              dealers.
-            </p>
+      {open && (
+        <div className="ia-multi__menu ia-dealer__menu" role="listbox">
+          <div className="ia-dealer__search">
+            <input
+              type="search"
+              className="ia-dealer__search-input"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search dealer…"
+              autoFocus
+              aria-label="Search dealer"
+            />
           </div>
-          <div className="inv-analyse__col inv-analyse__col--meta" aria-label="Current filters">
-            <div className="inv-analyse__chip">
-              <span className="inv-analyse__chip-k">Data</span>
-              <span className="inv-analyse__chip-v">Latest daily snapshot</span>
-            </div>
-            <div className="inv-analyse__chip">
-              <span className="inv-analyse__chip-k">Scope</span>
-              <span className="inv-analyse__chip-v">{scopeLabel}</span>
-            </div>
-          </div>
-        </header>
-
-        <section className="vdp-card inv-analyse__card">
-          <div className="inv-analyse__card-head">
-            <h3 className="inv-analyse__heading">Dealer scope</h3>
-            <p className="inv-analyse__sub">{scopeMeta.blurb}</p>
-          </div>
-
-          <div
-            className="inv-analyse__seg"
-            role="tablist"
-            aria-label="Dealer scope"
-          >
-            {SCOPE_OPTS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                role="tab"
-                aria-selected={scope === opt.id}
-                className={`inv-analyse__seg-btn${
-                  scope === opt.id ? ' is-active' : ''
-                }`}
-                onClick={() => setScope(opt.id)}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="inv-analyse__fields">
-            {scope === 'single' && (
-              <label className="inv-analyse__field">
-                <span className="inv-analyse__label">Dealer</span>
-                <select
-                  value={clientId}
-                  onChange={(e) => setClientId(e.target.value)}
-                  className="inv-analyse__select"
-                  disabled={dealersLoading || !dealerOptions.length}
-                >
-                  {!dealerOptions.length && (
-                    <option value="">No dealers</option>
-                  )}
-                  {dealerOptions.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-
-            {scope === 'multi' && (
-              <div className="inv-analyse__field inv-analyse__multi" ref={multiDropRef}>
-                <span className="inv-analyse__label">Dealers</span>
-                <button
-                  type="button"
-                  className={`inv-analyse__multi-trigger${
-                    multiOpen ? ' is-open' : ''
-                  }`}
-                  aria-haspopup="listbox"
-                  aria-expanded={multiOpen}
-                  onClick={() => setMultiOpen((o) => !o)}
-                >
-                  <span>{multiTriggerLabel}</span>
-                  <span aria-hidden>{multiOpen ? '▴' : '▾'}</span>
-                </button>
-                {multiOpen && (
-                  <div className="inv-analyse__multi-pop">
-                    <div className="inv-analyse__multi-actions">
-                      <button
-                        type="button"
-                        className="inv-analyse__link"
-                        onClick={() =>
-                          setMultiIds(dealerOptions.map((d) => d.id))
-                        }
-                      >
-                        Select all
-                      </button>
-                      <button
-                        type="button"
-                        className="inv-analyse__link"
-                        onClick={() => setMultiIds([])}
-                      >
-                        Clear
-                      </button>
-                      <span className="inv-analyse__meta">
-                        {multiIds.length} selected
-                      </span>
-                    </div>
-                    <ul className="inv-analyse__multi-list">
-                      {dealerOptions.map((d) => (
-                        <li key={d.id}>
-                          <label className="inv-analyse__check">
-                            <input
-                              type="checkbox"
-                              checked={multiIds.includes(d.id)}
-                              onChange={() => toggleMultiId(d.id)}
-                            />
-                            <span>{d.name}</span>
-                          </label>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {scope === 'all' && (
-              <p className="inv-analyse__hint">
-                Includes all <strong>{dealerOptions.length}</strong> dealers.
-              </p>
-            )}
-          </div>
-        </section>
-
-        <section className="vdp-card inv-analyse__card inv-analyse__card--action">
-          <div className="inv-analyse__col">
-            <h3 className="inv-analyse__heading">Download inventory</h3>
-            <p className="inv-analyse__sub">
-              Latest daily snapshot from Hoot and Scrap — VIN, stock,
-              year/make/model, price, condition, URL, and pull date.
-            </p>
-          </div>
-          <div className="inv-analyse__col inv-analyse__col--controls">
-            <label className="inv-analyse__field">
-              <span className="inv-analyse__label">Source</span>
-              <select
-                className="inv-analyse__select"
-                value={invSource}
-                onChange={(e) => setInvSource(e.target.value)}
-                aria-label="Inventory data source"
-                disabled={downloading}
-              >
-                <option value="both">Hoot + Scrap</option>
-                <option value="hoot">Hoot only</option>
-                <option value="scrap">Scrap only</option>
-              </select>
-            </label>
+          {showAllDealers && (
             <button
               type="button"
-              className="inv-analyse__btn"
-              onClick={onDownload}
-              disabled={
-                downloading || (scope !== 'all' && !selectedIds.length)
-              }
+              className={`ia-multi__option${value === ALL_DEALER_ID ? ' is-checked' : ''}`}
+              onClick={() => pick(ALL_DEALER_ID)}
+              role="option"
+              aria-selected={value === ALL_DEALER_ID}
             >
-              {downloading ? 'Preparing CSV…' : 'Download inventory CSV'}
+              <span className="ia-multi__check" aria-hidden>
+                {value === ALL_DEALER_ID ? '✓' : ''}
+              </span>
+              <span>All Dealers</span>
+            </button>
+          )}
+          {filtered.length === 0 && !showAllDealers ? (
+            <div className="ia-dealer__empty">No dealers match</div>
+          ) : (
+            filtered.map((d) => {
+              const checked = value === d.id;
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  className={`ia-multi__option${checked ? ' is-checked' : ''}`}
+                  onClick={() => pick(d.id)}
+                  role="option"
+                  aria-selected={checked}
+                >
+                  <span className="ia-multi__check" aria-hidden>
+                    {checked ? '✓' : ''}
+                  </span>
+                  <span>{d.name}</span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function MultiFilterSelect({
+  label,
+  options = [],
+  values = [],
+  onChange,
+  disabled = false,
+  allLabel = 'All',
+}) {
+  const { open, toggle, ref } = useDropdown();
+  const selected = Array.isArray(values) ? values : [];
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
+
+  const triggerText = useMemo(() => {
+    if (!selected.length) return allLabel;
+    if (selected.length === 1) return selected[0];
+    if (selected.length <= 3) return selected.join(', ');
+    return `${selected.length} selected`;
+  }, [selected, allLabel]);
+
+  const toggleValue = (value) => {
+    if (value === 'All') {
+      onChange([]);
+      return;
+    }
+    if (selectedSet.has(value)) {
+      onChange(selected.filter((v) => v !== value));
+    } else {
+      onChange([...selected, value]);
+    }
+  };
+
+  const choiceOptions = options.filter((o) => o.value !== 'All');
+
+  return (
+    <div className={`ia-field ia-multi${open ? ' is-open' : ''}${selected.length ? ' is-active' : ''}`} ref={ref}>
+      <span className="ia-field__label">{label}</span>
+      <button
+        type="button"
+        className={`ia-multi__trigger${selected.length ? ' is-selected' : ''}`}
+        onClick={toggle}
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+      >
+        <span className="ia-multi__trigger-text">{triggerText}</span>
+        <span className="ia-multi__caret" aria-hidden>
+          {open ? '▴' : '▾'}
+        </span>
+      </button>
+
+      {selected.length > 0 && (
+        <div className="ia-multi__chips">
+          {selected.map((value) => (
+            <button
+              key={value}
+              type="button"
+              className="ia-multi__chip"
+              onClick={() => toggleValue(value)}
+              title={`Remove ${value}`}
+            >
+              <span>{value}</span>
+              <span aria-hidden>×</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {open && (
+        <div className="ia-multi__menu" role="listbox" aria-multiselectable="true">
+          <button
+            type="button"
+            className={`ia-multi__option${!selected.length ? ' is-checked' : ''}`}
+            onClick={() => onChange([])}
+          >
+            <span className="ia-multi__check" aria-hidden>
+              {!selected.length ? '✓' : ''}
+            </span>
+            <span>{allLabel}</span>
+          </button>
+          {choiceOptions.map((opt) => {
+            const checked = selectedSet.has(opt.value);
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                className={`ia-multi__option${checked ? ' is-checked' : ''}`}
+                onClick={() => toggleValue(opt.value)}
+                role="option"
+                aria-selected={checked}
+              >
+                <span className="ia-multi__check" aria-hidden>
+                  {checked ? '✓' : ''}
+                </span>
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RefreshIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <polyline points="23 4 23 10 17 10" />
+      <polyline points="1 20 1 14 7 14" />
+      <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10" />
+      <path d="M20.49 15a9 9 0 0 1-14.85 3.36L1 14" />
+    </svg>
+  );
+}
+
+function DownloadIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden
+    >
+      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+      <polyline points="7 10 12 15 17 10" />
+      <line x1="12" y1="15" x2="12" y2="3" />
+    </svg>
+  );
+}
+
+function TypeDonut({ rows = [], totalUnits = 0 }) {
+  const data = useMemo(() => rowsToInventoryDonutData(rows), [rows]);
+  const total = totalUnits || data.reduce((sum, row) => sum + row.value, 0);
+  const radius = 42;
+  const circumference = 2 * Math.PI * radius;
+  let offset = 0;
+
+  return (
+    <div className="ia-card__body ia-card__body--type">
+      <div className="ia-donut" aria-hidden={data.length === 0}>
+        <svg viewBox="0 0 120 120" className="ia-donut__svg">
+          <circle
+            cx="60"
+            cy="60"
+            r={radius}
+            fill="none"
+            stroke="var(--bd)"
+            strokeWidth="16"
+          />
+          {data.map((slice) => {
+            const length =
+              total > 0 ? (slice.value / total) * circumference : 0;
+            const el = (
+              <circle
+                key={slice.name}
+                cx="60"
+                cy="60"
+                r={radius}
+                fill="none"
+                stroke={slice.color}
+                strokeWidth="16"
+                strokeDasharray={`${length} ${circumference - length}`}
+                strokeDashoffset={-offset}
+                strokeLinecap="butt"
+              />
+            );
+            offset += length;
+            return el;
+          })}
+        </svg>
+        <div className="ia-donut__center">
+          <span className="ia-donut__center-value">
+            {formatInventoryUnits(total)}
+          </span>
+          <span className="ia-donut__center-label">UNITS</span>
+        </div>
+      </div>
+
+      <div className="ia-legend">
+        <div className="ia-legend__title">By percentage</div>
+        {data.length === 0 ? (
+          <div className="ia-legend__empty">No types yet</div>
+        ) : (
+          <ul className="ia-legend__list">
+            {data.map((slice) => {
+              const pct =
+                slice.pct ||
+                (total > 0 ? (slice.value / total) * 100 : 0);
+              return (
+                <li key={slice.name} className="ia-legend__item">
+                  <span
+                    className="ia-legend__dot"
+                    style={{ background: slice.color }}
+                    aria-hidden
+                  />
+                  <span className="ia-legend__name" title={slice.name}>
+                    {slice.name}
+                  </span>
+                  <span className="ia-legend__pct">{pct.toFixed(1)}%</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function BreakdownTable({ labelHeader, rows = [], totalUnits = 0, totalValue = 0 }) {
+  return (
+    <div className="ia-table">
+      <div className="ia-table__head">
+        <span>{labelHeader}</span>
+        <span>Units</span>
+        <span>Total Value</span>
+      </div>
+      <div className="ia-table__body">
+        {rows.length === 0 ? (
+          <div className="ia-table__empty">No data yet</div>
+        ) : (
+          rows.map((row, index) => (
+            <div
+              key={`${row.label}-${index}`}
+              className={`ia-table__row${index % 2 === 1 ? ' ia-table__row--alt' : ''}`}
+            >
+              <span className="ia-table__label" title={row.label}>
+                <span
+                  className="ia-legend__dot"
+                  style={{ background: row.color }}
+                  aria-hidden
+                />
+                {row.label}
+              </span>
+              <span className="ia-table__num">
+                {formatInventoryUnits(row.units)}
+              </span>
+              <span className="ia-table__num">
+                {formatInventoryValue(row.totalValue)}
+              </span>
+            </div>
+          ))
+        )}
+      </div>
+      <div className="ia-table__foot">
+        <span>Grand Total</span>
+        <span>{formatInventoryUnits(totalUnits)}</span>
+        <span>{formatInventoryValue(totalValue)}</span>
+      </div>
+    </div>
+  );
+}
+
+function SectionHeader({ title, action }) {
+  return (
+    <div className="ia-section__head">
+      <h3 className="ia-section__title">{title}</h3>
+      {action}
+    </div>
+  );
+}
+
+function InventoryListTable({ list }) {
+  const displayRows = useMemo(
+    () => groupInventoryListRows(list?.rows ?? []),
+    [list?.rows],
+  );
+
+  return (
+    <div className="ia-list">
+      <div className="ia-list__head">
+        <span>Manufacturer</span>
+        <span>Brand / Model</span>
+        <span>Condition</span>
+        <span>Units</span>
+        <span>Average Price</span>
+        <span>Total Value</span>
+      </div>
+      <div className="ia-list__body">
+        {displayRows.length === 0 ? (
+          <div className="ia-list__empty">No inventory rows yet</div>
+        ) : (
+          displayRows.map((row, index) => {
+            const units = Number(row.units) || 0;
+            const totalValue = Number(row.totalValue) || 0;
+            const avg = units > 0 ? totalValue / units : 0;
+            return (
+              <div
+                key={`${row.manufacturer}-${row.brandModel}-${row.condition}-${index}`}
+                className={`ia-list__row${index % 2 === 1 ? ' ia-list__row--alt' : ''}`}
+              >
+                <span
+                  className={`ia-list__cell ia-list__cell--make${
+                    row.showManufacturer ? ' is-show' : ''
+                  }`}
+                  title={row.showManufacturer ? row.manufacturer : undefined}
+                >
+                  {row.showManufacturer ? row.manufacturer : ''}
+                </span>
+                <span className="ia-list__cell" title={row.brandModel}>
+                  {row.brandModel}
+                </span>
+                <span className="ia-list__cell">{row.conditionLabel}</span>
+                <span className="ia-list__cell ia-list__cell--num">
+                  {formatInventoryUnits(units)}
+                </span>
+                <span className="ia-list__cell ia-list__cell--num">
+                  {formatInventoryValue(avg)}
+                </span>
+                <span className="ia-list__cell ia-list__cell--num">
+                  {formatInventoryValue(totalValue)}
+                </span>
+              </div>
+            );
+          })
+        )}
+      </div>
+      <div className="ia-list__foot">
+        <span className="ia-list__foot-label">Grand Total</span>
+        <span aria-hidden />
+        <span aria-hidden />
+        <span>{formatInventoryUnits(list?.totalUnits ?? 0)}</span>
+        <span>{formatInventoryValue(list?.averagePrice ?? 0)}</span>
+        <span>{formatInventoryValue(list?.totalValue ?? 0)}</span>
+      </div>
+    </div>
+  );
+}
+
+export default function InventoryAnalyseView() {
+  const { dealers, loading: contextDealersLoading } = useClient();
+  const [apiDealers, setApiDealers] = useState([]);
+  const [apiDealersLoading, setApiDealersLoading] = useState(true);
+  const [dealersTick, setDealersTick] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setApiDealersLoading(true);
+    fetch('/api/dashboard/inventory-analyse/dealers', {
+      credentials: 'same-origin',
+      cache: 'no-store',
+    })
+      .then(async (res) => {
+        const json = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        if (!res.ok) {
+          setApiDealers([]);
+          return;
+        }
+        setApiDealers(Array.isArray(json?.dealers) ? json.dealers : []);
+      })
+      .catch(() => {
+        if (!cancelled) setApiDealers([]);
+      })
+      .finally(() => {
+        if (!cancelled) setApiDealersLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dealersTick]);
+
+  const contextDealerOptions = useMemo(
+    () =>
+      (dealers || [])
+        .filter((d) => d && !isAllDealerClient(d))
+        .map((d) => ({
+          id: String(d.ga4CustomerId || d.id || '').trim(),
+          name: d.name || 'Unnamed',
+        }))
+        .filter((d) => d.id),
+    [dealers],
+  );
+
+  const dealerOptions = useMemo(() => {
+    if (contextDealerOptions.length) return contextDealerOptions;
+    return apiDealers;
+  }, [contextDealerOptions, apiDealers]);
+
+  const dealersLoading =
+    dealerOptions.length === 0 &&
+    (contextDealersLoading || apiDealersLoading);
+
+  const [clientId, setClientId] = useState('');
+  const [reportDate, setReportDate] = useState(() => defaultInventoryReportDate());
+  const [filters, setFilters] = useState(DEFAULT_INVENTORY_MULTI_FILTERS);
+  const [sections, setSections] = useState(null);
+  const [inventoryList, setInventoryList] = useState(null);
+  const [filterOptions, setFilterOptions] = useState(null);
+  const [meta, setMeta] = useState(null);
+  const [error, setError] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const normalizedFilters = useMemo(
+    () => normalizeInventoryMultiFilters(filters),
+    [filters],
+  );
+
+  const hasActiveFilters = useMemo(
+    () => inventoryFiltersActive(normalizedFilters),
+    [normalizedFilters],
+  );
+
+  const dropdownOptions = useMemo(() => {
+    const merged = mergeInventoryFilterOptions(filterOptions);
+    return {
+      ...merged,
+      conditions: INVENTORY_MULTI_CONDITION_OPTIONS.map((o) => o.value),
+    };
+  }, [filterOptions]);
+
+  const selectedDealerName = useMemo(() => {
+    if (!clientId) return 'Select a Dealer';
+    if (clientId === ALL_DEALER_ID) return 'All Dealers';
+    return dealerOptions.find((d) => d.id === clientId)?.name || 'Dealer';
+  }, [clientId, dealerOptions]);
+
+  const statusText = useMemo(() => {
+    const dateLabel = formatInventoryDateLabel(reportDate) || reportDate || '—';
+    return `${dateLabel} · ${selectedDealerName}`;
+  }, [reportDate, selectedDealerName]);
+
+  useEffect(() => {
+    if (!clientId) {
+      setSections(null);
+      setInventoryList(null);
+      setFilterOptions(null);
+      setMeta(null);
+      setError(null);
+      setLoading(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+
+    fetchInventoryAnalyseReport({
+      clientId,
+      reportDate,
+      filters: normalizedFilters,
+    })
+      .then((result) => {
+        if (cancelled) return;
+        setSections(result.sections ?? {});
+        setInventoryList(result.inventoryList ?? null);
+        setFilterOptions(result.filterOptions ?? null);
+        setMeta(result.meta ?? null);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(err?.message || 'Failed to load inventory.');
+        setSections({});
+        setInventoryList({
+          rows: [],
+          totalUnits: 0,
+          totalValue: 0,
+          averagePrice: 0,
+        });
+        setMeta(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [clientId, reportDate, normalizedFilters, refreshKey]);
+
+  const setFilterValues = (key, values) => {
+    setFilters((prev) => ({ ...prev, [key]: values }));
+  };
+
+  const clearAllFilters = () => {
+    setFilters(DEFAULT_INVENTORY_MULTI_FILTERS);
+  };
+
+  const onDateChange = (value) => {
+    const next = normalizeInventoryReportDate(value);
+    setReportDate(next);
+    writeStoredInventoryReportDate(next);
+  };
+
+  const onRefresh = () => {
+    setDealersTick((k) => k + 1);
+    setRefreshKey((k) => k + 1);
+  };
+
+  const onDownload = () => {
+    if (!inventoryList?.rows?.length) return;
+    const safeName = String(selectedDealerName)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 40);
+    downloadInventoryListCsv(
+      inventoryList,
+      `${safeName || 'inventory'}-${reportDate || 'list'}.csv`,
+    );
+  };
+
+  const typeSection = sections?.type;
+  const makeSection = sections?.make;
+  const conditionSection = sections?.condition;
+  const locationSection = sections?.location;
+  const rowCount = meta?.rowCount ?? inventoryList?.totalUnits ?? 0;
+  const sourceLabel = inventoryReportSourceLabel(meta || {});
+
+  return (
+    <div className={`vdp-view${loading ? ' vdp-view--card-loading' : ''}`}>
+      <div className="ia-page">
+        <div className="ia-toolbar">
+          <div className="ia-toolbar__left">
+            <DealerSearchSelect
+              label="Dealer"
+              dealers={dealerOptions}
+              value={clientId}
+              onChange={setClientId}
+              disabled={dealersLoading}
+              loading={dealersLoading}
+              placeholder="Select a Dealer"
+            />
+
+            <label className="ia-field">
+              <span className="ia-field__label">Date</span>
+              <input
+                className="ia-field__control ia-field__control--date"
+                type="date"
+                value={reportDate}
+                onChange={(e) => onDateChange(e.target.value)}
+              />
+            </label>
+
+            <button
+              type="button"
+              className="ia-btn ia-btn--primary"
+              onClick={onRefresh}
+              disabled={loading || !clientId}
+            >
+              <RefreshIcon />
+              {loading ? 'Loading…' : 'Refresh'}
             </button>
           </div>
 
-          {(error || status) && (
-            <div className="inv-analyse__msgs">
-              {error && (
-                <p className="inv-analyse__msg inv-analyse__msg--err">{error}</p>
-              )}
-              {status && (
-                <p className="inv-analyse__msg inv-analyse__msg--ok">{status}</p>
-              )}
+          <div className="ia-toolbar__meta" aria-live="polite">
+            {statusText}
+          </div>
+        </div>
+
+        {error && (
+          <div className="ia-alert ia-alert--error" role="alert">
+            {error}
+          </div>
+        )}
+
+        {!error && meta?.noSnapshot && (
+          <div className="ia-alert" role="status">
+            {meta.message || `No inventory snapshot for ${reportDate}`}
+          </div>
+        )}
+
+        <section className="ia-section">
+          <SectionHeader title="Current Inventory" />
+          <div className="ia-section__body">
+            <div className="ia-filters">
+              {FILTER_FIELDS.map((field) => {
+                const options =
+                  field.id === 'condition'
+                    ? INVENTORY_MULTI_CONDITION_OPTIONS
+                    : (dropdownOptions[field.optionKey] || ['All'])
+                        .filter((value) => value !== 'All')
+                        .map((value) => ({
+                          value: String(value),
+                          label: String(value),
+                        }));
+
+                return (
+                  <MultiFilterSelect
+                    key={field.id}
+                    label={field.label}
+                    options={options}
+                    values={normalizedFilters[field.id] || []}
+                    onChange={(next) => setFilterValues(field.id, next)}
+                    disabled={loading && !sections}
+                    allLabel={`All ${field.label}`}
+                  />
+                );
+              })}
             </div>
-          )}
+
+            <div className="ia-filters__foot">
+              <p className="ia-source-note">
+                {sourceLabel}
+                {rowCount != null ? ` · ${Number(rowCount).toLocaleString()} units` : ''}
+                {meta?.pullDate ? ` · snapshot ${meta.pullDate}` : ''}
+              </p>
+              <button
+                type="button"
+                className="ia-btn ia-btn--clear"
+                onClick={clearAllFilters}
+                disabled={!hasActiveFilters}
+              >
+                Remove all filters
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section className="ia-analysis" aria-label="Inventory analysis">
+          <article className="ia-card ia-card--type">
+            <h4 className="ia-card__title">Type</h4>
+            <TypeDonut
+              rows={typeSection?.rows ?? []}
+              totalUnits={typeSection?.totalUnits ?? 0}
+            />
+          </article>
+
+          <article className="ia-card ia-card--manufacturer">
+            <h4 className="ia-card__title">Manufacturer</h4>
+            <div className="ia-card__body">
+              <BreakdownTable
+                labelHeader="Manufacturer"
+                rows={makeSection?.rows ?? []}
+                totalUnits={makeSection?.totalUnits ?? 0}
+                totalValue={makeSection?.totalValue ?? 0}
+              />
+            </div>
+          </article>
+
+          <div className="ia-analysis__stack">
+            <article className="ia-card">
+              <h4 className="ia-card__title">Condition</h4>
+              <div className="ia-card__body">
+                <BreakdownTable
+                  labelHeader="Condition"
+                  rows={conditionSection?.rows ?? []}
+                  totalUnits={conditionSection?.totalUnits ?? 0}
+                  totalValue={conditionSection?.totalValue ?? 0}
+                />
+              </div>
+            </article>
+
+            <article className="ia-card">
+              <h4 className="ia-card__title">Location</h4>
+              <div className="ia-card__body">
+                <BreakdownTable
+                  labelHeader="Location"
+                  rows={locationSection?.rows ?? []}
+                  totalUnits={locationSection?.totalUnits ?? 0}
+                  totalValue={locationSection?.totalValue ?? 0}
+                />
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section className="ia-section">
+          <SectionHeader
+            title="Inventory List"
+            action={
+              <button
+                type="button"
+                className="ia-btn ia-btn--ghost"
+                onClick={onDownload}
+                disabled={!inventoryList?.rows?.length}
+              >
+                <DownloadIcon />
+                Download CSV
+              </button>
+            }
+          />
+          <div className="ia-section__body ia-section__body--flush">
+            <InventoryListTable list={inventoryList} />
+          </div>
         </section>
       </div>
     </div>

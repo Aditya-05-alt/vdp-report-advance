@@ -33,18 +33,69 @@ const STATIC_MODELS = [
 ];
 const STATIC_LOCATIONS = ['Main Lot', 'Remote Lot', 'Showroom'];
 
+export const DEFAULT_INVENTORY_MULTI_FILTERS = {
+  year: [],
+  condition: [],
+  make: [],
+  model: [],
+  type: [],
+  location: [],
+};
+
+export const INVENTORY_MULTI_CONDITION_OPTIONS = [
+  { value: 'Used', label: 'Used' },
+  { value: 'New', label: 'New' },
+];
+
+function asFilterList(value) {
+  if (Array.isArray(value)) {
+    return value
+      .map((v) => String(v || '').trim())
+      .filter((v) => v && v !== 'All' && v !== 'Used + New');
+  }
+  const single = String(value || '').trim();
+  if (!single || single === 'All' || single === 'Used + New') return [];
+  return [single];
+}
+
 export function normalizeInventoryFilters(input) {
-  const merged = { ...DEFAULT_INVENTORY_FILTERS, ...(input || {}) };
-  return { ...merged, year: 'All', model: 'All' };
+  return { ...DEFAULT_INVENTORY_FILTERS, ...(input || {}) };
+}
+
+/** Multi-select inventory analysis filters (empty array = All). */
+export function normalizeInventoryMultiFilters(input) {
+  const merged = { ...DEFAULT_INVENTORY_MULTI_FILTERS, ...(input || {}) };
+  return {
+    year: asFilterList(merged.year),
+    condition: asFilterList(merged.condition),
+    make: asFilterList(merged.make),
+    model: asFilterList(merged.model),
+    type: asFilterList(merged.type),
+    location: asFilterList(merged.location),
+  };
 }
 
 export function inventoryFiltersActive(filters) {
+  const multi = normalizeInventoryMultiFilters(filters);
+  if (
+    multi.condition.length
+    || multi.make.length
+    || multi.model.length
+    || multi.type.length
+    || multi.location.length
+    || multi.year.length
+  ) {
+    return true;
+  }
+
   const f = normalizeInventoryFilters(filters);
   return (
     (f.condition !== 'All' && f.condition !== 'Used + New')
     || f.make !== 'All'
+    || f.model !== 'All'
     || f.type !== 'All'
     || f.location !== 'All'
+    || f.year !== 'All'
   );
 }
 
@@ -55,22 +106,26 @@ export function toFilterOpts(values, allLabel) {
   }));
 }
 
-/** Map inventory UI filters → con_inv_breakdown RPC params. */
+/** Map inventory UI filters → get_inventory_report / breakdown RPC params. */
 export function inventoryFiltersToRpcParams(filters) {
-  const f = normalizeInventoryFilters(filters);
+  const multi = normalizeInventoryMultiFilters(filters);
   const params = { p_condition: 'BOTH' };
 
-  if (f.year && f.year !== 'All') {
-    const y = parseInt(String(f.year), 10);
-    if (Number.isFinite(y) && y >= 1900 && y <= 2100) params.p_years = [y];
-  }
-  if (f.make && f.make !== 'All') params.p_makes = [f.make];
-  if (f.model && f.model !== 'All') params.p_models = [f.model];
-  if (f.type && f.type !== 'All') params.p_types = [f.type];
-  if (f.location && f.location !== 'All') params.p_locations = [f.location];
+  const years = multi.year
+    .map((y) => parseInt(String(y), 10))
+    .filter((y) => Number.isFinite(y) && y >= 1900 && y <= 2100);
+  if (years.length) params.p_years = years;
 
-  if (f.condition === 'Used') params.p_condition = 'USED';
-  else if (f.condition === 'New') params.p_condition = 'NEW';
+  if (multi.make.length) params.p_makes = multi.make;
+  if (multi.model.length) params.p_models = multi.model;
+  if (multi.type.length) params.p_types = multi.type;
+  if (multi.location.length) params.p_locations = multi.location;
+
+  const conditions = multi.condition.map((c) => c.toLowerCase());
+  const hasUsed = conditions.includes('used');
+  const hasNew = conditions.includes('new');
+  if (hasUsed && !hasNew) params.p_condition = 'USED';
+  else if (hasNew && !hasUsed) params.p_condition = 'NEW';
   else params.p_condition = 'BOTH';
 
   return params;
